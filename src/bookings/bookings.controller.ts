@@ -1,4 +1,10 @@
-import { Controller, Get, Param } from '@nestjs/common';
+import {
+  BadRequestException,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+} from '@nestjs/common';
 import { DbService } from '../db/db.service';
 
 @Controller('bookings')
@@ -6,18 +12,39 @@ export class BookingsController {
   constructor(private readonly db: DbService) {}
 
   /**
-   * Build this one too. It is the smaller of the two.
+   * GET /bookings/:id
    *
-   *   GET /bookings/:id
-   *
-   * Return the booking: who it is for, its status, and the ticket code once
-   * the ticket has been generated. Return a 404 if there is no such booking.
-   *
-   * Someone who has just booked will poll this to find out when their ticket
-   * is ready, so it needs to be quick.
+   * Returns the booking, its status ('pending' until the worker has made the
+   * ticket, then 'confirmed') and the ticket code once it exists.
+   * One primary-key lookup, so it stays fast for people polling it.
    */
   @Get(':id')
-  async findOne(@Param('id') bookingId: string) {
-    throw new Error('Not built yet. This endpoint is your task.');
+  async findOne(@Param('id') bookingIdParam: string) {
+    const bookingId = Number(bookingIdParam);
+    if (!Number.isInteger(bookingId) || bookingId <= 0) {
+      throw new BadRequestException('Booking id must be a positive whole number');
+    }
+
+    const rows = await this.db.query(
+      `SELECT id, event_id, name, email, status, ticket_code, created_at
+         FROM bookings
+        WHERE id = $1`,
+      [bookingId],
+    );
+
+    if (rows.length === 0) {
+      throw new NotFoundException(`Booking ${bookingId} does not exist`);
+    }
+
+    const booking = rows[0];
+    return {
+      id: booking.id,
+      eventId: booking.event_id,
+      name: booking.name,
+      email: booking.email,
+      status: booking.status,
+      ticketCode: booking.ticket_code, // null until the ticket is ready
+      createdAt: booking.created_at,
+    };
   }
 }

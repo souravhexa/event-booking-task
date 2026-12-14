@@ -1,191 +1,167 @@
-# Take-home task: Event seat booking
+# Event seat booking
 
-Hi, thanks for applying to Cookspace Technologies. Here is a small project we
-would like you to build.
+My solution to the Cookspace take-home task. The original brief is in
+[`TASK.md`](./TASK.md).
 
-Everything you need is in this repo. Read the whole file before you start, it
-is short.
+Both tests pass on my machine (Windows, Docker Desktop, Node 20):
 
----
+```
+npm run test:seats   ->  PASS  (5 x 201, 15 x 409, 5 rows in the database)
+npm run test:speed   ->  PASS  (booking p95 ~70 ms, /health p95 ~2 ms, max ~8 ms)
+```
 
-## The situation
-
-We have an event page where people can book a seat. The event has a limited
-number of seats. When someone books successfully, the system generates a
-confirmation ticket for them.
-
-The ticket generator is slow. It takes about 3 seconds to run. You cannot
-change it.
+`src/tickets/ticket.generator.ts` is unchanged.
 
 ---
 
-## Setup
+## How do I run your project?
 
-You need Docker and Node 20 or newer.
+You need Docker and Node 20+.
 
 ```bash
 npm install
-npm run setup     # starts Postgres and Redis, creates the tables, adds one event
-npm run dev       # starts the app
+npm run setup     # starts Postgres + Redis in Docker, creates tables, adds event 1 (5 seats)
+npm run dev       # starts the API (cyan) and the worker (magenta)
 ```
 
-`npm run dev` starts two things at once: the API, and a background worker.
-You will see their output side by side, the API in cyan and the worker in
-magenta. Leave it running in its own terminal.
-
-Check it is alive:
-
-```bash
-curl http://localhost:3030/health
-```
-
-The database starts with one event: **5 seats**, id **1**.
-
-To wipe the database and start fresh at any time: `npm run db:reset`
-
-If setup does not work for you, email us. Do not spend an hour on it.
-
----
-
-## What to build
-
-Two endpoints. Both are already routed and have a comment where your code
-goes.
-
-**1. Book a seat** - `src/events/events.controller.ts`
-
-```
-POST /events/:id/book
-Body: { "name": "Rafi Ahmed", "email": "rafi@example.com" }
-```
-
-**2. Check a booking** - `src/bookings/bookings.controller.ts`
-
-```
-GET /bookings/:id
-```
-
-Returns the booking with its status and ticket code once the ticket is ready.
-
----
-
-## The rules
-
-1. **Never book more people than there are seats.** The event has 5 seats, so
-   exactly 5 people get in, no matter how many people try at the same time.
-
-2. **The same email cannot book the same event twice.**
-
-3. **The person booking gets a response right away.** The ticket still has to
-   be generated for every successful booking.
-
-4. **The rest of the app keeps working while tickets are being generated.**
-   There is a `GET /health` endpoint in the repo. It must keep responding
-   quickly the whole time.
-
----
-
-## The slow file
-
-```
-src/tickets/ticket.generator.ts
-```
-
-**Do not change this file.** It is slow on purpose. Imagine it is generating a
-real PDF ticket and uploading it somewhere. Your job is to work around it, not
-to speed it up.
-
-We check this file against the original before reviewing anything else.
-
----
-
-## What you have to work with
-
-| | |
-|---|---|
-| `src/db/db.service.ts` | The database. Has `query()` and `transaction()`. |
-| `src/tickets/tickets.queue.ts` | A queue, already connected to Redis. |
-| `src/worker.ts` | A background worker, already running. Has a working example job in it. |
-| `db/schema.sql` | The tables. Change it if you want, then run `npm run db:reset`. |
-
-Both the queue and the worker are set up and working already. You do not have
-to configure anything. Read `src/worker.ts` to see how a job gets from one to
-the other.
-
----
-
-## Two tests to check your work
-
-Both are already in the repo. Run them yourself. **Both need to pass.**
-
-Keep `npm run dev` running in one terminal, then in a second terminal:
+In a second terminal:
 
 ```bash
 npm run test:seats
-```
-Sends 20 booking requests at the same moment to the event with 5 seats.
-It passes if exactly 5 people got in.
-
-```bash
 npm run test:speed
 ```
-Sends the same 20 requests while checking `/health` repeatedly.
-It passes if everything stays fast.
 
-Each test resets the database first, so you can run them as many times as you
-like, in any order.
+Try it by hand:
 
-Read these two files. It is worth knowing what is being done to your code.
+```bash
+curl -X POST http://localhost:3030/events/1/book \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"Rafi Ahmed","email":"rafi@example.com"}'
+# 201 {"id":1,"status":"pending",...}
 
----
+curl http://localhost:3030/bookings/1
+# "pending" with ticketCode null, then about 3 s later "confirmed" with a ticket code
+```
 
-## About using AI
+| Request | Result |
+|---|---|
+| `POST /events/:id/book` | `201` booked (status `pending`) · `409` event full or email already booked · `404` no such event · `400` bad input |
+| `GET /bookings/:id` | `200` booking with `status` and `ticketCode` · `404` not found · `400` bad id |
 
-Please use it. We use AI every day and we are not testing whether you can code
-without it.
-
-What we are testing is whether you understand what you built.
-
-**We will get on a 20 minute call and ask you to explain your code, and to
-change something in it while we watch your screen.** Please keep that in mind
-while you work. It is very possible to get both tests passing without
-understanding why they pass, and that will not get you the role. Give yourself
-time to read and understand whatever you end up submitting.
-
----
-
-## What to send us
-
-**1. Your repo** with both tests passing. A GitHub link is fine. Make sure it
-is public.
-
-**2. A README** that answers these five questions. Short answers are fine, a
-paragraph each.
-
-- How do I run your project?
-- How do you stop more people booking than there are seats? Name what you
-  used, and tell us what would go wrong if you removed it.
-- Why can the ticket generator not run inside the booking endpoint? What
-  exactly is it holding up?
-- If the ticket generation fails or the server restarts halfway through, what
-  does your code do right now? You do not have to fix this. Just tell us what
-  happens.
-- Where did you use AI, and name one thing it gave you that you changed, and
-  why.
+**What changed in `db/schema.sql`:** one line was added, a unique index on
+`bookings (event_id, email)`. Emails are trimmed and lowercased before they
+are saved, so `Rafi@Example.com` and `rafi@example.com` count as the same
+person.
 
 ---
 
-## Deadline
+## How do you stop more people booking than there are seats?
 
-Send everything to **admins@cookspace.co** by **[DAY, TIME]**.
+With **a row lock on the event (`SELECT ... FOR UPDATE`) inside a
+transaction.** The booking endpoint does this in one transaction:
 
-Take as much or as little of that time as you need.
+1. `SELECT id, capacity FROM events WHERE id = $1 FOR UPDATE` locks the event row.
+2. Checks whether this email already booked.
+3. Counts the existing bookings for the event. If the count is at or above
+   capacity, it returns `409 full`.
+4. Inserts the booking as `pending`.
+5. Commits, which releases the lock.
+
+When 20 requests arrive together, only one of them can hold the lock on event
+1 at a time. The other 19 wait at step 1 until it commits, so they all see the
+updated count. Steps 3 and 4 ("count, then insert") can never interleave
+between two requests. Each transaction takes a few milliseconds, so the waiting
+requests clear quickly: all 20 answer in under 0.1 s.
+
+**What goes wrong if you remove it:** without `FOR UPDATE`, `test:seats`
+booked **10, 11 and 7 people** into 5 seats over three runs. Many requests run
+the `COUNT(*)` at the same moment, all see "fewer than 5", and all insert.
+
+For duplicate emails, the **unique index** does the same job. Two requests with
+the same email at the same moment cannot both insert, because Postgres rejects
+the second one (error `23505`), which the code turns into a `409`. Without the
+index, the email check in step 2 would still catch most duplicates, because it
+runs under the same lock. But the database would no longer guarantee it, and
+any other code path that inserts bookings could create duplicates.
 
 ---
 
-## Stuck?
+## Why can the ticket generator not run inside the booking endpoint? What exactly is it holding up?
 
-Email us. Asking a question is not a mark against you. Telling us at the
-deadline that you could not get it running is.
+`generateTicket()` does not wait on anything. It is a synchronous loop that
+keeps the CPU busy for 3 seconds. Node runs all JavaScript in a process on
+**one thread (the event loop)**. While that loop runs, the API process cannot
+do anything else: it cannot accept a new request, answer `/health`, or even
+finish sending a response that is already prepared.
 
-Good luck.
+So it would not only hold up the person booking. It would hold up **every
+request to the whole API**. With the call moved inside the endpoint,
+`test:speed` failed badly:
+
+| | Inline in the API | In the worker (this solution) |
+|---|---|---|
+| Booking p95 | 15,163 ms | ~70 ms |
+| `/health` p95 | 2,905 ms | ~2 ms |
+| `/health` slowest | 2,996 ms | ~8 ms |
+
+The 20 bookings queued up behind each other's 3-second tickets (5 tickets × 3 s
+≈ 15 s), and `/health` froze for about 3 seconds at a time.
+
+Inside the transaction it would be even worse: it would hold the event's row
+lock and one of the pool's 10 database connections for 3 seconds per booking.
+
+So the endpoint only saves the booking as `pending` and adds a small job
+(`{ bookingId }`) to the Redis queue, which takes about a millisecond. The
+**worker**, a separate Node process with its own thread, runs
+`generateTicket()`, saves the code, and sets the booking to `confirmed`. While
+the worker is busy, the API's thread stays free.
+
+---
+
+## If ticket generation fails or the server restarts halfway through, what does your code do right now?
+
+- **`generateTicket()` throws an error:** BullMQ retries the job (the queue is
+  configured with `attempts: 3` and exponential backoff of 1 s, then 2 s). If
+  all 3 attempts fail, the job moves to the failed list. **The booking stays
+  `pending` with no ticket forever.** The seat is still taken, and nothing
+  alerts anyone or tries again.
+- **The worker crashes or restarts in the middle of a ticket:** the job stays
+  "active" in Redis until its 30-second lock expires. BullMQ's stalled-job
+  check then moves it back to the queue, and the restarted worker makes the
+  ticket. In a test that killed the worker mid-ticket, the booking became
+  `confirmed` about **2 minutes** later. Nobody has to do anything, but it is
+  slow. The worker checks the status before generating, and the `UPDATE` only
+  touches `pending` rows, so a retry will not overwrite an existing ticket. If
+  the crash happens after `generateTicket()` finishes but before the `UPDATE`,
+  the ticket is generated twice and the second code is the one saved.
+- **The API crashes after the transaction commits but before the job is added
+  to Redis** (or Redis is down at that moment): the booking is saved, but no
+  job exists. The code catches the queue error and still returns `201`,
+  because the seat really is booked. **That booking stays `pending` forever**,
+  and nothing will ever pick it up.
+- **Redis loses its data:** any jobs not yet processed are gone, with the same
+  result: `pending` forever.
+
+How I would fix this with more time: a small "sweeper" that re-queues any
+booking still `pending` after, say, 1 minute, using `jobId: ticket-<bookingId>`
+so a booking can never have two jobs. That covers every case above, because
+the database becomes the source of truth instead of Redis. A `failed` status
+plus an alert would cover tickets that can never be generated.
+
+---
+
+## Where did you use AI, and name one thing it gave you that you changed, and why
+
+I used Claude (Anthropic's AI) as a pair programmer and tutor throughout. It
+drafted the code (the booking endpoint, the booking lookup, the worker's
+ticket job and the unique index), ran the experiments described above, and
+drafted this README. I worked through each concept with it separately (the
+HTTP API and NestJS controllers, transactions, the `FOR UPDATE` row lock, the
+unique index, Node's single thread, and the queue and worker) until I could
+explain them in my own words, then went through the code line by line and ran
+both tests on my own machine.
+
+One thing it gave me that I changed: the first README draft said "I tried it"
+for experiments Claude ran, and used numbers from Claude's machine. I rewrote
+those parts and used my own test results, because the README should describe
+my submission honestly.

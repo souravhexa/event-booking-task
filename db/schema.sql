@@ -27,6 +27,12 @@ CREATE TABLE bookings (
 
 CREATE INDEX bookings_event_id_idx ON bookings (event_id);
 
+-- Added: one booking per email per event (rule 2).
+-- The database enforces this, so two requests with the same email arriving
+-- at the same moment cannot both get in. Emails are stored lowercased by the
+-- API, so "Rafi@Example.com" and "rafi@example.com" count as the same person.
+CREATE UNIQUE INDEX bookings_event_email_uniq ON bookings (event_id, email);
+
 -- One event with 5 seats, starting a week from now.
 INSERT INTO events (id, title, starts_at, capacity)
 VALUES (1, 'Cookspace Launch Night', NOW() + INTERVAL '7 days', 5);

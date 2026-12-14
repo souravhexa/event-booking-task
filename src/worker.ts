@@ -36,13 +36,40 @@ async function bootstrap() {
       }
       // ---------------------------------------------------------------------
 
-      // TODO: handle your ticket job here.
-      //
-      // It needs to call generateTicket(bookingId, name), which returns the
-      // ticket code, and then save that code against the booking and move it
-      // to 'confirmed'.
-      //
-      // generateTicket is already imported above.
+      // ---- Make the ticket for one booking ---------------------------------
+      // Queued by POST /events/:id/book with { bookingId }.
+      if (job.name === 'generate-ticket') {
+        const bookingId = Number(job.data.bookingId);
+
+        const rows = await db.query(
+          'SELECT id, name, status FROM bookings WHERE id = $1',
+          [bookingId],
+        );
+        if (rows.length === 0) {
+          console.warn(`[worker] booking ${bookingId} not found, skipping`);
+          return;
+        }
+        const booking = rows[0];
+
+        // If this job runs twice (a retry), do not make a second ticket.
+        if (booking.status === 'confirmed') {
+          console.log(`[worker] booking ${bookingId} already confirmed`);
+          return;
+        }
+
+        // The slow part (~3 s). It blocks this process completely while it
+        // runs, which is fine: this is the worker, not the API.
+        const ticketCode = generateTicket(booking.id, booking.name);
+
+        await db.query(
+          `UPDATE bookings
+              SET status = 'confirmed', ticket_code = $1
+            WHERE id = $2 AND status = 'pending'`,
+          [ticketCode, bookingId],
+        );
+        console.log(`[worker] booking ${bookingId} confirmed: ${ticketCode}`);
+        return;
+      }
 
       throw new Error(`[worker] no handler for job "${job.name}"`);
     },
